@@ -153,3 +153,4 @@ dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 
   .metric { padding: 11px; }
   .overview-grid { grid-template-columns: 1fr; gap: 10px; }
 }
+.fx{margin:12px 0;font-size:.85rem}.fx summary{cursor:pointer;font-weight:650}.fx>div{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:12px 0}.fx label,.billing-fx label{display:grid;gap:5px}.fx input,.fx select,.billing-fx input,.billing-fx select{max-width:170px;padding:6px}.fx output{align-self:center;font-weight:700}.billing-fx{display:flex;gap:12px;flex-wrap:wrap}

@@ -13,6 +13,7 @@ SESSION_TTL = 12 * 60 * 60
 DEMO_CREATION_LOCK = Lock()
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS conversions(kind TEXT, record_id INTEGER, currency TEXT, original TEXT, rate TEXT, PRIMARY KEY(kind,record_id));
 CREATE TABLE IF NOT EXISTS rooms (
     id INTEGER PRIMARY KEY, building TEXT NOT NULL, floor TEXT NOT NULL,
     name TEXT NOT NULL, capacity INTEGER NOT NULL, UNIQUE (building, floor, name)
@@ -95,6 +96,8 @@ def token_hash(token):
 def bootstrap():
     DATA.mkdir(parents=True, exist_ok=True)
     if DEMO:
+        for existing in DATA.glob("demo-*.sqlite3"):
+            initialize(existing)
         return
     initialize(DATA / "checkinn.sqlite3")
     with connect(DATA / "checkinn.sqlite3") as db:

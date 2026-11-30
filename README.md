@@ -74,3 +74,9 @@ Bed assignments and payments use transactions to prevent duplicate occupancy and
 ## Design references
 
 The documentation layout draws on [Best-README-Template](https://github.com/othneildrew/Best-README-Template). Dashboard organization was informed by [Tabler](https://github.com/tabler/tabler). CheckInn uses its own interface, warm green-and-ivory palette, and generated house-and-checkmark logo.
+
+## Currency and exchange rates
+
+Open **Currency** to choose a display currency and enter the INR value of one unit. **Swap direction** reverses the calculator. Applying a display rate changes how balances appear. Billing records keep the exchange rate used when they were saved.
+
+Choose the billing currency when recording a charge or payment. Downloaded receipts include the original payment amount and rate. Rates are entered manually. Posted conversions round to the nearest paise, with half a paise rounded up.

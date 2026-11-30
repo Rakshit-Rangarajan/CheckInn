@@ -5,7 +5,7 @@ import sqlite3
 import time
 from contextlib import asynccontextmanager
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -87,14 +87,35 @@ class Placement(Input):
     bed: Annotated[int, Field(ge=1, le=100)]
 
 
-class Charge(Input):
+class ConvertedAmount(Input):
+    currency: Literal["INR","USD","EUR","GBP","CAD","AUD","SGD","AED"] = "INR"
+    rate: Annotated[Decimal, Field(gt=0, le=100000, decimal_places=6)] | None = None
+
+    def in_paise(self):
+        if self.currency != "INR" and self.rate is None:
+            raise HTTPException(422, "Enter the exchange rate for this currency.")
+        if self.currency == "INR" and self.rate not in (None, Decimal(1)):
+            raise HTTPException(422, "INR uses an exchange rate of 1.")
+        paise = int((self.amount * (self.rate or Decimal(1)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        if not 0 < paise <= 1000000000000:
+            raise HTTPException(422, "Converted amount is outside the supported range.")
+        return paise
+
+    def save_conversion(self, db, kind, record_id):
+        if self.currency == "INR":
+            return
+        db.execute("INSERT INTO conversions VALUES(?,?,?,?,?)",
+                   (kind, record_id, self.currency, str(self.amount), str(self.rate)))
+
+
+class Charge(ConvertedAmount):
     resident_id: int
     kind: Literal["Rent", "Deposit", "Other"]
     amount: MONEY
     due: date
 
 
-class Payment(Input):
+class Payment(ConvertedAmount):
     amount: MONEY
     method: Literal["Cash", "UPI", "Bank transfer", "Card", "Other"]
 
@@ -229,9 +250,10 @@ async def conflict(request, error):
 
 
 CHARGES = """
-SELECT c.*,r.name AS resident, COALESCE(SUM(p.amount),0) AS paid,
+SELECT c.*,fx.currency AS original_currency,fx.original AS original_amount,fx.rate AS exchange_rate,r.name AS resident, COALESCE(SUM(p.amount),0) AS paid,
        c.amount-COALESCE(SUM(p.amount),0) AS balance
 FROM charges c JOIN residents r ON r.id=c.resident_id
+LEFT JOIN conversions fx ON fx.kind='add_charge' AND fx.record_id=c.id
 LEFT JOIN payments p ON c.id=p.charge_id
 """
 
@@ -341,7 +363,8 @@ def add_charge(data: Charge, current=Depends(identity, scope="function")):
     staff(user)
     find(db, "residents", data.resident_id)
     cursor = db.execute("INSERT INTO charges(resident_id,kind,amount,due) VALUES (?,?,?,?)",
-                        (data.resident_id, data.kind, int(data.amount * 100), data.due.isoformat()))
+                        (data.resident_id, data.kind, data.in_paise(), data.due.isoformat()))
+    data.save_conversion(db, "add_charge", cursor.lastrowid)
     return {"id": cursor.lastrowid}
 
 
@@ -352,10 +375,11 @@ def record_payment(charge_id: int, data: Payment, current=Depends(identity, scop
     db.execute("BEGIN IMMEDIATE")
     charge = find(db, "charges", charge_id)
     paid = db.execute("SELECT COALESCE(SUM(amount),0) FROM payments WHERE charge_id=?", (charge_id,)).fetchone()[0]
-    amount = int(data.amount * 100)
+    amount = data.in_paise()
     require(amount <= charge["amount"] - paid, "Payment exceeds the outstanding balance.", 409)
     cursor = db.execute("INSERT INTO payments(charge_id,amount,method) VALUES (?,?,?)",
                         (charge_id, amount, data.method))
+    data.save_conversion(db, "record_payment", cursor.lastrowid)
     return {"id": cursor.lastrowid}
 
 
@@ -369,6 +393,9 @@ def receipt(payment_id: int, current=Depends(identity, scope="function")):
     body = (f"CHECKINN PAYMENT RECEIPT\n\nReceipt #CI-{payment_id:06d}\nResident: {payment['name']}\n"
             f"Charge: {payment['kind']}\nAmount: INR {Decimal(payment['amount']) / 100:,.2f}\n"
             f"Method: {payment['method']}\nRecorded: {payment['paid']} UTC\n")
+    fx = db.execute("SELECT * FROM conversions WHERE kind='record_payment' AND record_id=?", (payment_id,)).fetchone()
+    if fx:
+        body += f"Paid in: {fx['currency']} {fx['original']}\nExchange rate: INR {fx['rate']} per {fx['currency']}\n"
     return Response(body, media_type="text/plain", headers={
         "Content-Disposition": f'attachment; filename="checkinn-receipt-{payment_id:06d}.txt"'
     })

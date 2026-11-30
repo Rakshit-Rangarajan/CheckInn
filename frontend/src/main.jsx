@@ -1,3 +1,4 @@
+import {money,display,CurrencyPanel,BillingCurrency} from './currency.jsx';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
@@ -28,8 +29,6 @@ const views = [
   ['maintenance', 'Maintenance', 'Raise issues and follow them through to resolution.'],
   ['access', 'User access', 'Manage administrator, warden, and resident accounts.'],
 ];
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
-const money = value => currency.format(value / 100);
 const today = () => {
   const now = new Date();
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
@@ -164,7 +163,7 @@ function Fees({ data, open }) {
   const staff = data.user.role !== 'resident';
   return <div className="stack"><Panel title="Charges" action={staff && <Button icon="plus" onClick={() => open('charge')}>Add charge</Button>}>
     <Table headers={['Resident', 'Type', 'Due date', 'Charge', 'Balance', 'Status', ...(staff ? ['Actions'] : [])]} empty="No charges yet.">
-      {data.charges.map(charge => <tr key={charge.id}><td>{charge.resident}</td><td>{charge.kind}</td><td>{displayDate(charge.due)}</td>
+      {data.charges.map(charge => <tr key={charge.id}><td>{charge.resident}</td><td>{charge.kind}{charge.original_currency&&<small>{charge.original_currency} {charge.original_amount} at INR {charge.exchange_rate}</small>}</td><td>{displayDate(charge.due)}</td>
         <td>{money(charge.amount)}</td><td>{money(charge.balance)}</td>
         <td><Badge tone={!charge.balance ? 'green' : charge.due < today() ? 'orange' : 'neutral'}>
           {!charge.balance ? 'Paid' : charge.due < today() ? 'Overdue' : charge.paid ? 'Part paid' : 'Due'}</Badge></td>
@@ -227,7 +226,7 @@ function formFor({ type, record: r }, data) {
     };
     case 'payment': return {
       title: 'Record payment', path: `charges/${r.id}/payments`, description: `${r.resident} · ${r.kind} · ${money(r.balance)} outstanding`,
-      fields: [field('amount', 'Amount (₹)', r.balance / 100, 'number', { min: 0.01, max: r.balance / 100, step: 0.01 }),
+      fields: [field('amount', 'Amount (₹)', Math.floor(r.balance / display.rate) / 100, 'number', { min: 0.01, step: 0.01 }),
         select('method', 'Payment method', plain(['Cash', 'UPI', 'Bank transfer', 'Card', 'Other']), 'UPI')],
     };
     case 'ticket': return {
@@ -250,6 +249,8 @@ function formFor({ type, record: r }, data) {
 
 function Dialog({ modal, data, close, updated }) {
   const form = formFor(modal, data);
+  const [fx,setFx]=useState({currency:display.code,rate:display.rate});
+  const billing=['charge','payment'].includes(modal.type);
   const [values, setValues] = useState(() => Object.fromEntries(form.fields.map(item => [item.name, item.value])));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -276,7 +277,7 @@ function Dialog({ modal, data, close, updated }) {
       return [item.name, /_id$|^bed$|^capacity$/.test(item.name) ? Number(value) : value];
     }));
     try {
-      await api(form.path, payload, form.method || 'POST');
+      await api(form.path, billing ? {...payload,...fx} : payload, form.method || 'POST');
       updated();
     } catch (err) {
       setError(err.message);
@@ -287,10 +288,12 @@ function Dialog({ modal, data, close, updated }) {
     <header><h2 id="dialog-title">{form.title}</h2><button aria-label="Close dialog" className="close" disabled={busy} onClick={close}>×</button></header>
     {form.description && <p className="dialog-description">{form.description}</p>}
     {form.path ? <form onSubmit={submit}>
+      {billing&&<BillingCurrency onChange={v=>{setFx(v);setValues(old=>({...old,amount:''}))}}/>}
+      {billing&&values.amount&&fx.rate&&<output>Bill equivalent · INR {(Number(values.amount)*Number(fx.rate)).toFixed(2)}</output>}
       {fields.map(({ name, label, type, items, optional, ...props }) => {
         const input = { ...props, id: name, value: values[name] ?? '', required: !optional, disabled: busy,
           onChange: event => setValues(previous => ({ ...previous, [name]: event.target.value, ...(name === 'room_id' ? { bed: '' } : {}) })) };
-        return <label className="field" key={name} htmlFor={name}>{label}
+        return <label className="field" key={name} htmlFor={name}>{billing&&name==='amount'?'Amount ('+fx.currency+')':label}
           {type === 'select' ? <select {...input}><option value="">{items.length ? 'Choose an option' : 'No options available'}</option>
             {items.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
             : type === 'textarea' ? <textarea {...input} rows={4} /> : <input type={type} {...input} />}
@@ -324,6 +327,7 @@ function Entry({ demo, enter, error, busy }) {
 }
 
 function App() {
+  const [,refreshCurrency]=useState(0);
   const [config, setConfig] = useState(null);
   const [data, setData] = useState(null);
   const [view, setView] = useState('overview');
@@ -391,7 +395,7 @@ function App() {
         <div><strong>{config?.demo ? 'Demo workspace' : data.user.username}</strong><small>{role}</small></div>
         <button className="signout" aria-label="Sign out" title="Sign out" onClick={() => enter('logout', {})} disabled={busy}><Icon name="logout" size={19} /></button></div>
     </aside>
-    <main className="main">
+    <main className="main"><CurrencyPanel onApply={()=>refreshCurrency(n=>n+1)}/>
       <header className="page-header"><div><h1>{label}</h1><p>{subtitle}</p></div>
         {config?.demo && <label className="role-switch">Preview as <select aria-label="Preview as" value={role}
           disabled={busy} onChange={event => enter('demo/' + event.target.value, {})}>
