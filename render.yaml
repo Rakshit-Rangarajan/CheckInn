@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: checkinn
+    runtime: docker
+    plan: starter
+    region: singapore
+    healthCheckPath: /api/health
+    disk:
+      name: checkinn-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: CHECKINN_ADMIN_PASSWORD
+        sync: false
